@@ -38,7 +38,7 @@ env:
 jobs:
   release:
     name: Build, test and release (${{ inputs.channel }}${{ inputs.dry-run && ', dry run' || '' }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
       - name: Checkout
