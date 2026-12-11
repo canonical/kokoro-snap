@@ -9,6 +9,11 @@
 name: Release
 
 on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - ".github/**"
   pull_request:
     types: [opened, synchronize, reopened]
     paths-ignore:
