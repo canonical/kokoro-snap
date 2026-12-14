@@ -223,6 +223,15 @@ jobs:
       - name: Install the uploaded snap
         run: sudo snap install "$SNAP_NAME" --channel "${{ needs.release.outputs.channel }}"
 
+      - name: Connect required interfaces and start the service
+        run: |
+          # hardware-observe is a manual plug; the shared smoke test queries engine capabilities.
+          # Stop first because the service may have failed to start before the manual plug was connected.
+          sudo snap stop "$SNAP_NAME"
+          sudo snap connect "$SNAP_NAME:home"
+          sudo snap connect "$SNAP_NAME:hardware-observe"
+          sudo snap start "$SNAP_NAME"
+
       - name: Run smoke tests
         uses: canonical/inference-snaps-dev/.github/actions/smoke-test@v2
         with:
