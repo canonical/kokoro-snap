@@ -1,5 +1,7 @@
 # Kokoro inference snap
 
+[![kokoro](https://snapcraft.io/kokoro/badge.svg)](https://snapcraft.io/kokoro)
+
 Local text-to-speech with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), on the CPU,
 through an OpenAI-compatible HTTP API and a CLI. Built on the inference-snaps conventions
 (engines, models, runtimes, components, `modelctl`).
