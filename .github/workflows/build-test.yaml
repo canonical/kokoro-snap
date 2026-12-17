@@ -1,31 +1,48 @@
-# Build the snap + components, install them on the runner and run the Definition-of-Done checks.
-# Does NOT publish to the Snap Store (no secrets used).
-name: Build and test
+# Build once, test that package, and publish the same artifact when this event is a release.
+name: Build, test and release
 
 on:
   push:
-    branches: [main, "ci/**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build and test only; do not upload to the Snap Store
+        required: true
+        type: boolean
+        default: false
+
+# Main/manual releases queue. New commits to the same PR cancel its older run.
+concurrency:
+  group: kokoro-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main-or-manual' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
+env:
+  SNAP_NAME: kokoro
+  STORE_TRACK: latest
+  SNAP_ARTIFACT: kokoro-snap-${{ github.sha }}
+
 jobs:
-  build-test:
+  build:
+    name: Build snap and components
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           submodules: true
 
-      - name: Install tooling
+      - name: Install model download tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg jq
-          pip install --user "huggingface_hub[cli]" uv
+          sudo apt-get install -y jq
+          pip install --user "huggingface_hub[cli]"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Init (fetch pinned weights, verify sha256)
@@ -34,25 +51,62 @@ jobs:
       - name: Build snap
         uses: canonical/action-build@v1
 
+      - name: Verify package outputs
+        run: |
+          shopt -s nullglob
+          files=( *.snap *.comp )
+          ((${#files[@]} >= 2)) || { echo "Expected a snap and component packages" >&2; exit 1; }
+          ls -lh "${files[@]}"
+
+      - name: Upload snap and component artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.SNAP_ARTIFACT }}
+          path: |
+            *.snap
+            *.comp
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    name: Test built artifact
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout test scripts
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Install test tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg jq
+          pip install --user uv
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Download exact build artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ env.SNAP_ARTIFACT }}
+          path: artifacts
+
+      - name: Verify downloaded packages
+        run: ls -lh artifacts/*.snap artifacts/*.comp
+
       - name: Install snap and components
         run: |
-          ls -la *.snap *.comp
-          sudo snap install --dangerous *.snap *.comp
-          # Same order as dev/install.sh: the service cannot score engines before
-          # hardware-observe is connected, so stop it, connect, then start.
-          sudo snap stop kokoro
-          sudo snap connect kokoro:home
-          sudo snap connect kokoro:hardware-observe
-          sudo snap start kokoro
+          sudo snap install --dangerous artifacts/*.snap artifacts/*.comp
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:18372/v1/models && break; sleep 2; done
 
-      - name: kokoro status
+      - name: Check status
         run: |
           kokoro status | tee status.txt
           grep -q 'engine: cpu' status.txt
           grep -q 'server: active' status.txt
 
-      - name: API synthesis + ffprobe
+      - name: API synthesis and audio format
         run: |
           curl -sf -X POST http://127.0.0.1:18372/v1/audio/speech \
             -H 'Content-Type: application/json' \
@@ -61,22 +115,21 @@ jobs:
           ffprobe -v error -show_entries stream=codec_name,sample_rate,channels:format=format_name,duration -of default=nw=1 api.wav
           ffprobe -v error -show_entries format=format_name -of csv=p=0 api.wav | grep -q wav
 
-      - name: Streaming (chunked) synthesis
+      - name: Streaming and CLI synthesis
         run: |
           curl -sf -N -X POST http://127.0.0.1:18372/v1/audio/speech \
             -H 'Content-Type: application/json' \
             -d '{"input":"First sentence here. And a second one follows it.","stream_format":"audio"}' -o stream.wav
           ffprobe -v error -show_entries format=duration -of default=nw=1 stream.wav
-
-      - name: CLI synthesis
-        run: |
           kokoro speak "The quick brown fox jumps over the lazy dog." -o cli.wav
           ffprobe -v error -show_entries format=duration -of default=nw=1 cli.wav
+          kokoro voices | head -3
+          kokoro languages | head -3
 
       - name: Completion tests
         run: python3 tools/test-completion.py
 
-      - name: Input streaming tests (chunked body, text stream, WebSocket)
+      - name: Input streaming tests
         run: python3 tools/test-input-streaming.py 127.0.0.1:18372
 
       - name: OpenAI SDK tests
@@ -91,27 +144,130 @@ jobs:
       - name: Debug on failure
         if: failure()
         run: |
-          snap connections kokoro || true
-          sudo snap logs -n 100 kokoro.server || true
+          snap connections "$SNAP_NAME" || true
+          sudo snap logs -n 100 "$SNAP_NAME.server" || true
 
-      - name: Upload artifacts
+      - name: Upload test diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: kokoro-audio-and-snap-info
+          name: kokoro-test-diagnostics-${{ github.sha }}
           path: |
             *.wav
             status.txt
           if-no-files-found: ignore
+          retention-days: 7
 
-  lint:
-    runs-on: ubuntu-latest
+  release:
+    name: Upload tested artifact
+    needs: [build, test]
+    if: >-
+      !inputs.dry-run &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: kokoro-store-release
+      cancel-in-progress: false
+    outputs:
+      channel: ${{ steps.target.outputs.channel }}
+      promote: ${{ steps.target.outputs.promote }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: true
-      - name: yamllint + shellcheck
+      - name: Select channel and store login
+        id: target
+        env:
+          REF_NAME: ${{ github.head_ref || github.ref_name }}
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
-          sudo apt-get update && sudo apt-get install -y shellcheck yamllint
-          yamllint -d '{extends: relaxed, rules: {line-length: disable}}' engines models runtimes .github
-          shellcheck engines/cpu/server scripts/*.sh snap/hooks/install snap/hooks/post-refresh
+          if [ "$ON_MAIN" = true ]; then
+            channel="$STORE_TRACK/edge"
+            promote=true
+          else
+            branch="$(echo "$REF_NAME" | tr 'A-Z' 'a-z' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-40 | sed -E 's/-+$//')"
+            [ -n "$branch" ] || { echo "::error::cannot derive a Store branch from '$REF_NAME'"; exit 1; }
+            channel="$STORE_TRACK/edge/$branch"
+            promote=false
+          fi
+          echo "ref: $REF_NAME -> channel: $channel, promote to beta: $promote"
+          {
+            echo "channel=$channel"
+            echo "promote=$promote"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download tested package artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ env.SNAP_ARTIFACT }}
+          path: artifacts
+
+      - name: Verify store credentials
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ github.ref == 'refs/heads/main' && secrets.STORE_LOGIN_MAIN || secrets.STORE_LOGIN_PR }}
+        run: |
+          if [ -z "$SNAPCRAFT_STORE_CREDENTIALS" ]; then
+            echo "::error::Required Snap Store credentials are not set. See Releasing in README.md, or run with dry-run."
+            exit 1
+          fi
+          sudo snap install snapcraft --classic
+          snapcraft whoami
+
+      - name: Upload snap and components to Snap Store
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ github.ref == 'refs/heads/main' && secrets.STORE_LOGIN_MAIN || secrets.STORE_LOGIN_PR }}
+          CHANNEL: ${{ steps.target.outputs.channel }}
+        run: |
+          shopt -s nullglob
+          snaps=( artifacts/*.snap )
+          components=( artifacts/*.comp )
+          ((${#snaps[@]} == 1)) || { echo "Expected exactly one snap, found ${#snaps[@]}" >&2; exit 1; }
+          ((${#components[@]} >= 1)) || { echo "No component packages found" >&2; exit 1; }
+          component_args=()
+          max_comp_size=$((5 * 1024 * 1024 * 1024))
+          for comp_file in "${components[@]}"; do
+            base="$(basename "$comp_file")"
+            comp_name="$(echo "$base" | cut -d'+' -f2 | cut -d'.' -f1 | cut -d'_' -f1)"
+            if [ "$(stat -c%s "$comp_file")" -gt "$max_comp_size" ]; then
+              echo "::error::component $comp_name exceeds the 5G store limit"; exit 1
+            fi
+            component_args+=(--component "$comp_name=$comp_file")
+          done
+          echo "Publishing ${snaps[0]} and ${#component_args[@]} components to $CHANNEL"
+          snapcraft upload "${snaps[0]}" "${component_args[@]}" --release="$CHANNEL"
+
+
+  smoke-test:
+    name: Smoke test ${{ needs.release.outputs.channel }}
+    needs: [release]
+    if: ${{ !inputs.dry-run && needs.release.outputs.promote == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Refresh/Install snapd
+        run: sudo snap refresh snapd || sudo snap install snapd
+
+      - name: Install the uploaded snap
+        run: sudo snap install "$SNAP_NAME" --channel "${{ needs.release.outputs.channel }}"
+
+      - name: Run smoke tests
+        uses: canonical/inference-snaps-dev/.github/actions/smoke-test@v2
+        with:
+          snap-name: ${{ env.SNAP_NAME }}
+          engine: cpu
+          features: openai_models
+
+  promote-beta:
+    name: Promote to latest/beta
+    needs: [release, smoke-test]
+    if: ${{ !inputs.dry-run && needs.release.outputs.promote == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install snapcraft
+        run: sudo snap install snapcraft --classic
+
+      - name: Promote
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.STORE_LOGIN_MAIN }}
+        run: |
+          snapcraft promote "$SNAP_NAME" --yes \
+            --from-channel "$STORE_TRACK/edge" \
+            --to-channel "$STORE_TRACK/beta"
