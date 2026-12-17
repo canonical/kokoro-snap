@@ -162,27 +162,29 @@ make init      # fetch pinned weights, verify sha256 (SHA256SUMS.model), build v
 make build     # snapcraft pack -> kokoro_*.snap + two .comp files
 ```
 
-CI (`.github/workflows/build-test.yaml`) builds, installs, and checks status, API audio, streaming, CLI audio, and a
-Whisper round trip (WER limit 0.15). It does not publish to the Snap Store.
+The single `.github/workflows/build-test.yaml` pipeline builds the snap and components once, uploads them as a GitHub
+Actions artifact, then installs and tests that exact artifact (status, API audio, streaming, SDK, CLI, voices, languages,
+and Whisper WER <= 0.15). Its release job downloads the tested artifact instead of rebuilding it.
 
 ## Releasing
 
-`.github/workflows/release.yaml` ("Release", runs on pull requests and manually) builds the snap and both components, installs them on the
-runner, runs the same checks as CI (status, API, streaming, SDK, CLI, voices, languages, Whisper WER <= 0.15) and only then
-uploads to the Snap Store with `snapcraft upload --component ... --release=<channel>`. The ref you run it on decides
-the login and the channel:
+The same **Build, test and release** workflow publishes the artifact after the tests pass. The ref decides the login and
+the channel:
 
 | Run on | Secret | Channel | Then |
 |---|---|---|---|
 | `main` | `STORE_LOGIN_MAIN` | `latest/edge` | installs the uploaded build, runs the shared smoke test, promotes to `latest/beta` |
 | a pull request, or any other branch (manual run) | `STORE_LOGIN_PR` | `latest/edge/<branch>` | nothing, the branch build is not promoted |
 
-Pull requests from forks get no secrets, so the workflow skips them. Pushes that only change `.github/` do not trigger it.
-A newer push to the same pull request cancels the older run.
+Build/test run for pull requests from forks, but their Store upload is skipped because GitHub withholds secrets
+from fork PRs. The separate PR Checks workflow handles package linting. Same-repository PRs upload to their
+`latest/edge/<branch>` channel. The workflow can also publish
+from `main` in a fork when that fork has its own Store credentials configured. A newer commit to the same pull request
+cancels its older run.
 
 Both secrets are organisation or repository secrets managed by the owners of the `canonical` repositories, not set
-by hand here. Tick **dry-run** to build and test without uploading (no secret needed, artifacts kept for 3 days).
-Without dry-run the workflow only releases from `canonical/kokoro-snap`.
+by hand here. Tick **dry-run** to build and test without uploading (no secret needed; the tested package artifact is
+retained for 7 days). Store publishing requires the appropriate credentials in the repository running the workflow.
 
 Uploading a snap with components needs the account behind the login to be on the store's component upload allow-list.
 
