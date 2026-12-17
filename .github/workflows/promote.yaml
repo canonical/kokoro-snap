@@ -34,7 +34,7 @@ jobs:
       - name: Check source channel and identify version
         id: source
         env:
-          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_PROMOTE_CREDENTIALS }}
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.STORE_LOGIN_PROMOTE }}
           TARGET_CHANNEL: ${{ inputs.channel }}
         run: |
           case "$TARGET_CHANNEL" in
@@ -67,7 +67,7 @@ jobs:
       - name: Promote and verify target channel
         id: promote
         env:
-          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_PROMOTE_CREDENTIALS }}
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.STORE_LOGIN_PROMOTE }}
           SOURCE_CHANNEL: ${{ steps.source.outputs.source_channel }}
           TARGET_CHANNEL: ${{ inputs.channel }}
         run: |
