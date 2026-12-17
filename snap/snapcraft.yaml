@@ -38,7 +38,7 @@ issues: https://github.com/Convez/kokoro-snap/issues
 
 adopt-info: version
 
-grade: devel # stable only after the Definition of Done passes
+grade: stable
 confinement: strict
 compression: lzo
 
