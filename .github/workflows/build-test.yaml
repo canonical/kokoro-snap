@@ -246,7 +246,11 @@ jobs:
         run: sudo snap refresh snapd || sudo snap install snapd
 
       - name: Install the uploaded snap
-        run: sudo snap install "$SNAP_NAME" --channel "${{ needs.release.outputs.channel }}"
+        run: |
+          sudo snap install "$SNAP_NAME" --channel "${{ needs.release.outputs.channel }}"
+          sudo snap stop kokoro
+          sudo snap connect $SNAP_NAME:hardware-observe
+          sudo snap start kokoro
 
       - name: Run smoke tests
         uses: canonical/inference-snaps-dev/.github/actions/smoke-test@v2
