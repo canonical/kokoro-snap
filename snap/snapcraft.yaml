@@ -36,7 +36,7 @@ website: https://documentation.ubuntu.com/inference-snaps
 source-code: https://github.com/Convez/kokoro-snap
 issues: https://github.com/Convez/kokoro-snap/issues
 
-version: 1.0.0
+version: 1.0.1
 
 grade: stable
 confinement: strict
