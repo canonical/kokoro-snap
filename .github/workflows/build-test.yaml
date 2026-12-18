@@ -28,7 +28,7 @@ env:
 jobs:
   build:
     name: Build snap and components
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       version: ${{ steps.version.outputs.version }}
     timeout-minutes: 90
@@ -85,7 +85,7 @@ jobs:
   test:
     name: Test built artifact
     needs: [build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
       - name: Checkout test scripts
@@ -188,7 +188,7 @@ jobs:
     if: >-
       !inputs.dry-run &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     concurrency:
       group: kokoro-store-release
@@ -263,7 +263,7 @@ jobs:
     name: Smoke test ${{ needs.release.outputs.channel }}
     needs: [release]
     if: ${{ !inputs.dry-run && needs.release.outputs.promote == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - name: Refresh/Install snapd
@@ -287,7 +287,7 @@ jobs:
     name: Promote to latest/beta
     needs: [release, smoke-test]
     if: ${{ !inputs.dry-run && needs.release.outputs.promote == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Install snapcraft
         run: sudo snap install snapcraft --classic
