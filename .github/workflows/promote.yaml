@@ -111,7 +111,7 @@ jobs:
 
       - name: Create GitHub Release
         if: inputs.channel == 'stable'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "${{ steps.promote.outputs.version }}"
           tag_name: "${{ steps.promote.outputs.version }}"
