@@ -24,12 +24,13 @@ permissions:
 env:
   SNAP_NAME: kokoro
   STORE_TRACK: latest
-  SNAP_ARTIFACT: kokoro-snap-${{ github.sha }}
 
 jobs:
   build:
     name: Build snap and components
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -37,6 +38,13 @@ jobs:
         with:
           fetch-depth: 0
           submodules: true
+
+      - name: Resolve snap version
+        id: version
+        run: |
+          version="$(python3 .github/scripts/snap-version.py get)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building Kokoro snap version $version"
 
       - name: Install model download tooling
         run: |
@@ -51,17 +59,23 @@ jobs:
       - name: Build snap
         uses: canonical/action-build@v1
 
-      - name: Verify package outputs
+      - name: Verify package outputs and snap version
+        env:
+          SNAP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           shopt -s nullglob
-          files=( *.snap *.comp )
-          ((${#files[@]} >= 2)) || { echo "Expected a snap and component packages" >&2; exit 1; }
-          ls -lh "${files[@]}"
+          snaps=( *.snap )
+          components=( *.comp )
+          expected_snap=( "${SNAP_NAME}_${SNAP_VERSION}_"*.snap )
+          ((${#snaps[@]} == 1)) || { echo "Expected exactly one snap, found ${#snaps[@]}" >&2; exit 1; }
+          ((${#expected_snap[@]} == 1)) || { echo "Built snap filename does not match manifest version $SNAP_VERSION" >&2; exit 1; }
+          ((${#components[@]} >= 1)) || { echo "Expected component packages" >&2; exit 1; }
+          ls -lh "${snaps[@]}" "${components[@]}"
 
       - name: Upload snap and component artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.SNAP_ARTIFACT }}
+          name: kokoro-snap-${{ steps.version.outputs.version }}-${{ github.sha }}
           path: |
             *.snap
             *.comp
@@ -89,11 +103,21 @@ jobs:
       - name: Download exact build artifact
         uses: actions/download-artifact@v8
         with:
-          name: ${{ env.SNAP_ARTIFACT }}
+          name: kokoro-snap-${{ needs.build.outputs.version }}-${{ github.sha }}
           path: artifacts
 
-      - name: Verify downloaded packages
-        run: ls -lh artifacts/*.snap artifacts/*.comp
+      - name: Verify downloaded package version
+        env:
+          SNAP_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          shopt -s nullglob
+          snaps=( artifacts/*.snap )
+          components=( artifacts/*.comp )
+          expected_snap=( "artifacts/${SNAP_NAME}_$SNAP_VERSION"_*.snap )
+          ((${#snaps[@]} == 1)) || { echo "Expected exactly one snap artifact, found ${#snaps[@]}" >&2; exit 1; }
+          ((${#expected_snap[@]} == 1)) || { echo "Downloaded snap does not match build version $SNAP_VERSION" >&2; exit 1; }
+          ((${#components[@]} >= 1)) || { echo "No component artifacts downloaded" >&2; exit 1; }
+          ls -lh "${snaps[@]}" "${components[@]}"
 
       - name: Install snap and components
         run: |
@@ -197,7 +221,7 @@ jobs:
       - name: Download tested package artifact
         uses: actions/download-artifact@v8
         with:
-          name: ${{ env.SNAP_ARTIFACT }}
+          name: kokoro-snap-${{ needs.build.outputs.version }}-${{ github.sha }}
           path: artifacts
 
       - name: Verify store credentials

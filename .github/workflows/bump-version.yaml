@@ -1,0 +1,63 @@
+name: Bump snap version
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: SemVer increment for the next release cycle
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kokoro-version-main
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Bump manifest version
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Apply requested SemVer bump
+        id: version
+        env:
+          BUMP_KIND: ${{ inputs.bump }}
+        run: |
+          current="$(python3 .github/scripts/snap-version.py get)"
+          next="$(python3 .github/scripts/snap-version.py bump --kind "$BUMP_KIND" --expected "$current")"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+          echo "Requested $BUMP_KIND bump: $current -> $next"
+
+      - name: Commit and push version change
+        env:
+          CURRENT_VERSION: ${{ steps.version.outputs.current }}
+          NEXT_VERSION: ${{ steps.version.outputs.next }}
+          BUMP_KIND: ${{ inputs.bump }}
+        run: |
+          git diff --check
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add snap/snapcraft.yaml
+          git commit -s -m "chore: bump snap version to $NEXT_VERSION"
+          git push origin HEAD:main
+          {
+            echo "### Snap version bumped"
+            echo "- Type: $BUMP_KIND"
+            echo "- Previous: $CURRENT_VERSION"
+            echo "- Next: $NEXT_VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"

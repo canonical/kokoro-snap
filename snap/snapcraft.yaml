@@ -36,7 +36,7 @@ website: https://documentation.ubuntu.com/inference-snaps
 source-code: https://github.com/Convez/kokoro-snap
 issues: https://github.com/Convez/kokoro-snap/issues
 
-adopt-info: version
+version: 1.0.0
 
 grade: stable
 confinement: strict
@@ -81,21 +81,6 @@ apps:
       - home
 
 parts:
-  version:
-    after: [cli]
-    plugin: nil
-    source: .
-    build-packages:
-      - jq
-      - git
-    override-pull: |
-      # Do nothing. This significantly reduces build time when sourcing large files.
-    override-build: |
-      set -eo pipefail
-      cli_version=$($CRAFT_STAGE/bin/modelctl version --format=json | jq .cli --raw-output)
-      git_hash=$(git -C "$SNAPCRAFT_PROJECT_DIR" describe --always)
-      craftctl set version="${cli_version#v}+${git_hash}"
-
   cli:
     source:
       - on amd64: https://github.com/canonical/inference-snaps/releases/download/v2.2.1/modelctl-linux-amd64.tar.xz

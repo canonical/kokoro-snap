@@ -23,10 +23,23 @@ jobs:
   promote:
     name: Promote Snap Store channel
     runs-on: ubuntu-24.04
+    concurrency:
+      group: kokoro-version-main
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Require main for stable promotion
+        if: inputs.channel == 'stable'
+        env:
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || {
+            echo "Stable promotion must run from main so the release tag and patch bump use the main commit" >&2
+            exit 1
+          }
 
       - name: Install Snapcraft
         run: sudo snap install snapcraft --classic --channel=latest/stable
@@ -49,20 +62,13 @@ jobs:
             --channel "$SOURCE_CHANNEL" \
             --status /tmp/vcr-snap-status-before.txt \
             --output "$GITHUB_OUTPUT"
-
-      - name: Confirm matching release tag exists
-        if: inputs.channel == 'stable'
-        id: tag
-        env:
-          RELEASE_VERSION: ${{ steps.source.outputs.version }}
-        run: |
-          tag="v$RELEASE_VERSION"
-          git fetch --tags --force
-          if ! git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
-            echo "No git tag $tag matches the candidate Snap version $RELEASE_VERSION; refusing stable promotion" >&2
+          source_version="$(sed -n 's/^version=//p' "$GITHUB_OUTPUT" | tail -n1)"
+          manifest_version="$(python3 .github/scripts/snap-version.py get)"
+          if [ "$source_version" != "$manifest_version" ]; then
+            echo "Store source version $source_version does not match manifest version $manifest_version; refusing promotion" >&2
             exit 1
           fi
-          echo "tag_sha=$(git rev-parse "$tag^{commit}")" >> "$GITHUB_OUTPUT"
+          echo "Promoting version $source_version (Store revision is tracked separately)"
 
       - name: Promote and verify target channel
         id: promote
@@ -81,6 +87,12 @@ jobs:
             --channel "$TARGET_CHANNEL" \
             --status /tmp/vcr-snap-status-after.txt \
             --output "$GITHUB_OUTPUT"
+          target_version="$(sed -n 's/^version=//p' "$GITHUB_OUTPUT" | tail -n1)"
+          source_version="$(python3 .github/scripts/snap-version.py get)"
+          if [ "$target_version" != "$source_version" ]; then
+            echo "Target version $target_version differs from source version $source_version" >&2
+            exit 1
+          fi
 
           echo "### Snap promoted to latest/$TARGET_CHANNEL :rocket:" >> "$GITHUB_STEP_SUMMARY"
           echo "- Promoted from: latest/$SOURCE_CHANNEL" >> "$GITHUB_STEP_SUMMARY"
@@ -100,11 +112,24 @@ jobs:
         if: inputs.channel == 'stable'
         uses: softprops/action-gh-release@v2
         with:
-          name: "v${{ steps.promote.outputs.version }}"
-          tag_name: "v${{ steps.promote.outputs.version }}"
+          name: "${{ steps.promote.outputs.version }}"
+          tag_name: "${{ steps.promote.outputs.version }}"
           files: |
             kokoro_*.snap
             *.comp
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Bump patch version for next release cycle
+        if: inputs.channel == 'stable'
+        env:
+          RELEASE_VERSION: ${{ steps.promote.outputs.version }}
+        run: |
+          next_version="$(python3 .github/scripts/snap-version.py bump --kind patch --expected "$RELEASE_VERSION")"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add snap/snapcraft.yaml
+          git commit -s -m "chore: bump snap version to $next_version"
+          git push origin HEAD:main
+          echo "Bumped snap version: $RELEASE_VERSION -> $next_version" >> "$GITHUB_STEP_SUMMARY"

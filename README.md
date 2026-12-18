@@ -188,8 +188,14 @@ retained for 7 days). Store publishing requires the appropriate credentials in t
 
 Uploading a snap with components needs the account behind the login to be on the store's component upload allow-list.
 
-`grade` is `devel` in `snap/snapcraft.yaml`, so the store only accepts `edge` and `beta`. The workflow never edits
-the grade or the version; the version comes from `snap/snapcraft.yaml` (modelctl version plus the git hash).
+The snap version is the explicit `version` in `snap/snapcraft.yaml`. The build workflow resolves it once, checks that the
+built snap filename matches, and carries the version in the artifact name used by test and upload jobs. Builds uploaded
+to edge, beta, candidate and stable keep that version; each Store upload receives its own revision. After a successful
+stable promotion, the Promote workflow creates the matching GitHub Release and increments the patch version in
+`snap/snapcraft.yaml` for the next
+release cycle (for example, `1.0.0` becomes `1.0.1`). For a deliberate patch, minor, or major increment, run the
+**Bump snap version** workflow from `main` and choose the SemVer level; minor resets patch to 0, and major resets minor
+and patch to 0. The workflow commits the updated manifest to `main`.
 
 ## Licences
 
