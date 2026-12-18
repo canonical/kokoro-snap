@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: snap-promote-${{ inputs.channel }}
@@ -121,15 +122,37 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Bump patch version for next release cycle
+      - name: Prepare patch version bump
         if: inputs.channel == 'stable'
+        id: version
         env:
           RELEASE_VERSION: ${{ steps.promote.outputs.version }}
         run: |
           next_version="$(python3 .github/scripts/snap-version.py bump --kind patch --expected "$RELEASE_VERSION")"
+          echo "next=$next_version" >> "$GITHUB_OUTPUT"
+          echo "Prepared version bump: $RELEASE_VERSION -> $next_version"
+
+      - name: Commit version bump and open pull request
+        if: inputs.channel == 'stable'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ steps.promote.outputs.version }}
+          NEXT_VERSION: ${{ steps.version.outputs.next }}
+        run: |
+          branch="automation/version-bump-$NEXT_VERSION"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
           git add snap/snapcraft.yaml
-          git commit -s -m "chore: bump snap version to $next_version"
-          git push origin HEAD:main
-          echo "Bumped snap version: $RELEASE_VERSION -> $next_version" >> "$GITHUB_STEP_SUMMARY"
+          git commit -s -m "chore: bump snap version to $NEXT_VERSION"
+          git push origin "HEAD:refs/heads/$branch"
+
+          pr_url="$(gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base main \
+            --head "$branch" \
+            --title "chore: bump snap version to $NEXT_VERSION" \
+            --body "The $RELEASE_VERSION release was promoted to stable. Bump the snap version for the next release cycle to $NEXT_VERSION.")"
+          echo "### Version bump pull request: [$NEXT_VERSION]($pr_url)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stable release: $RELEASE_VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Branch: $branch" >> "$GITHUB_STEP_SUMMARY"
